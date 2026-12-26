@@ -162,7 +162,7 @@ const OVERLAY_UPPER: &str = "/mnt/overlay/upper";
 /// A restore only writes what the archive holds, so the board it is restored
 /// onto keeps the keys it has; a backup is not a way to clone a board's
 /// identity onto another.
-fn is_backup_secret(rel: &Path) -> bool {
+pub(crate) fn is_backup_secret(rel: &Path) -> bool {
     let parts: Vec<String> = rel
         .components()
         .filter_map(|component| match component {
@@ -1666,7 +1666,7 @@ async fn handle_transfer_request(
     if let UpgradeCommand::OsUpgrade(lock) = &upgrade_command {
         // Refused here, before the image is sent, and before `force` cancels
         // a staged update that could then not be replaced.
-        check_staging_room(data_transfer.size()?).map_err(staging_refusal)?;
+        check_staging_room(data_transfer.staged_size()?).map_err(staging_refusal)?;
         unstage_for_force(lock, flag(&query, "force")?).await?;
     }
     let do_crc = !flag(&query, "skip_crc")?;
