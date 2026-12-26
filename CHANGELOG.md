@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.57.0] — 2026-12-26
+
 ### Added
 
 - **The BMC can get its HTTPS certificate from your own certificate authority
@@ -56,6 +58,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   so the disk or the memory could run out halfway. An `.xz` image is now
   assumed to need twice its size. If it is refused for lack of room, use the
   unpacked `.tpu`.
+
+### Dependencies
+
+- `instant-acme` 0.9.0, new
 
 ## [2.56.0] — 2026-12-25
 
