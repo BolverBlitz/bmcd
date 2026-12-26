@@ -104,6 +104,26 @@ There is no `GET /api/bmc/info`: it answers 401 unauthenticated, which makes it
 look like a route, and once authenticated it falls through to the SPA and
 returns `index.html`.
 
+### Switch QoS limits and pause frames
+
+`POST /api/bmc/network/switch/qos` tests a complete six-port policy before it
+can be confirmed. Rates are integer kbit/s, and zero means unlimited. A nonzero
+ingress or egress limit below 10000 kbit/s on `ge0` or `ge1` can block remote
+access. The API checks the requested rate before rounding to 8 kbit/s steps.
+For these limits, include `"allow_low_uplink_rates": true` alongside
+`"action": "test"` and `ports`. Otherwise the API returns HTTP 400 and names the
+missing override. Confirm from another machine with `"action": "confirm"` and
+the trial `id` within 120 seconds to save the policy and restore it at boot.
+Without confirmation the driver rolls back the trial.
+
+Rate limiting can make the RTL8370MB send IEEE 802.3x pause frames toward a
+node. A large mismatch between the node's link speed and its limit can stall or
+repeatedly interrupt that link. Sustained UDP traffic above the limit is
+particularly susceptible because UDP has no built-in congestion control.
+TCP usually adapts to the available throughput. The BMC leaves flow control
+unchanged. If the link becomes unstable, remove the limit or disable pause
+handling on the affected node with `ethtool -A <interface> rx off tx off`.
+
 ### A node's serial console, from the web and from the BMC itself
 
 Each node's UART is read by the daemon alone. The web console and the legacy

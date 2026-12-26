@@ -529,6 +529,30 @@ mod tests {
         })
     }
 
+    #[actix_web::test]
+    async fn low_uplink_limit_returns_bad_request_naming_the_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let address = web::Data::new(AddressService::load(dir.path().join("interfaces")));
+        let ports = ["node1", "node2", "node3", "node4", "ge0", "ge1"].map(|name| {
+            serde_json::json!({
+                "name": name, "ingress": 0, "egress": if name == "ge1" { 8000 } else { 0 },
+                "priority": 0
+            })
+        });
+        let body = serde_json::from_value(serde_json::json!({
+            "action": "test", "ports": ports
+        }))
+        .unwrap();
+        let error = post_qos(request_from(None), service(), address, web::Json(body))
+            .await
+            .expect_err("a low uplink rate needs explicit acknowledgement");
+        let LegacyResponse::Error(status, message) = error else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(message.contains("allow_low_uplink_rates"), "{message}");
+    }
+
     /// The refusal this endpoint exists to make.
     ///
     /// Nothing is pending, so a confirmation that got past the gate would fail

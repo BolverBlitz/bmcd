@@ -20,6 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   uplink speeds. On supported boards, `second_uplink: active-backup` selects
   hardware failover with ge0 preferred at startup.
   Supported boards can also try and confirm rate limits and priorities.
+  Uplink limits below 10 Mbit/s require an explicit API acknowledgement.
+  The API reference explains how rate limiting can trigger pause frames,
+  especially with sustained UDP traffic and a large rate mismatch.
 
 ## [2.56.0] — 2026-12-25
 

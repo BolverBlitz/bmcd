@@ -819,13 +819,19 @@ fn access_paths() -> Vec<(String, Value)> {
                     "summary": "Test, confirm, or revert a switch QoS policy",
                     "operationId": "changeSwitchQos",
                     "description": "A test supplies all six ports in node1–node4, ge0, ge1 order. Rates are \
-                                    integer kbit/s (zero means unlimited), and priority is 0–7. The driver \
-                                    rolls back the trial after 120 seconds. Confirm or revert must send \
-                                    the pending ID. Confirm from another machine to persist the policy.",
+                                    integer kbit/s (zero means unlimited), and priority is 0–7. For either \
+                                    direction on ge0 or ge1, a requested rate of 1–9999 kbit/s requires \
+                                    `allow_low_uplink_rates: true` before rounding to 8 kbit/s steps. \
+                                    The driver rolls back an unconfirmed trial after 120 seconds. Confirm \
+                                    or revert with the pending ID. Confirm from another machine to persist \
+                                    the policy for boot. IEEE 802.3x pause frames can stall a rate-limited \
+                                    node link, especially with sustained UDP traffic above the limit. \
+                                    TCP usually adapts to the available throughput.",
                     "requestBody": { "required": true, "content": { "application/json": {
                         "schema": { "type": "object", "required": ["action"], "properties": {
                             "action": { "type": "string", "enum": ["test", "confirm", "revert"] },
                             "id": { "type": "string" },
+                            "allow_low_uplink_rates": { "type": "boolean", "default": false, "description": "Acknowledge the risk of losing remote access during a low-rate uplink test." },
                             "ports": { "type": "array", "minItems": 6, "maxItems": 6, "items": {
                                 "type": "object", "required": ["name", "ingress", "egress", "priority"],
                                 "properties": {
@@ -839,7 +845,7 @@ fn access_paths() -> Vec<(String, Value)> {
                     }}},
                     "responses": {
                         "200": { "description": "QoS state after the change." },
-                        "400": { "description": "Invalid policy or trial ID." },
+                        "400": { "description": "Invalid policy or trial ID. A low-uplink refusal names allow_low_uplink_rates in the response." },
                         "403": { "description": "Confirmation came from the board itself." },
                         "409": { "description": "An address, switch or QoS trial is already pending, or the driver rejected the write. Reverting QoS remains available during other trials." },
                         "501": { "description": "The driver has no QoS control." },

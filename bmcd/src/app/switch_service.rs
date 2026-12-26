@@ -530,6 +530,9 @@ impl SwitchService {
         address: &crate::app::address_service::AddressService,
         request: super::switch_qos::QosRequest,
     ) -> Result<Result<super::switch_qos::QosState, actix_web::http::StatusCode>, SwitchError> {
+        if let Some(reason) = request.refusal() {
+            return Err(SwitchError::Invalid(reason.into()));
+        }
         let turn = self.switch_turn().await;
         // Keep recovery available even if a trial became visible again
         // after a transient sysfs read error.

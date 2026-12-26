@@ -10,6 +10,10 @@ use std::{fs, path::Path};
 
 const PERSIST: &str = "/etc/tp2/qos.conf";
 const PORTS: [&str; 6] = ["node1", "node2", "node3", "node4", "ge0", "ge1"];
+const LOW_UPLINK_RATE: u32 = 10_000; // kbit/s
+const LOW_UPLINK_REFUSAL: &str =
+    "A nonzero ingress or egress limit below 10000 kbit/s on ge0 or ge1 can block remote access. \
+     Set allow_low_uplink_rates to true to acknowledge this risk and test the policy.";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +39,26 @@ pub(crate) struct QosRequest {
     ports: Vec<QosPort>,
     #[serde(default)]
     id: String,
+    #[serde(default)]
+    allow_low_uplink_rates: bool,
+}
+
+impl QosRequest {
+    pub(crate) fn refusal(&self) -> Option<&'static str> {
+        if self.action != "test" || self.allow_low_uplink_rates {
+            return None;
+        }
+        // Check the requested rate before rounding it to a hardware step.
+        self.ports
+            .iter()
+            .filter(|port| matches!(port.name.as_str(), "ge0" | "ge1"))
+            .any(|port| {
+                [port.ingress, port.egress]
+                    .into_iter()
+                    .any(|rate| (1..LOW_UPLINK_RATE).contains(&rate))
+            })
+            .then_some(LOW_UPLINK_REFUSAL)
+    }
 }
 
 fn defaults() -> Vec<QosPort> {
@@ -237,7 +261,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dev = dir.path().join("tp2_qos");
         let persist = dir.path().join("qos.conf");
-        let policy = encode(&defaults());
+        let mut ports = defaults();
+        ports[4].ingress = 8_000;
+        let policy = encode(&ports);
         fs::write(&dev, format!("pending 10 42\n{policy}")).unwrap();
         let current = state(&dev).unwrap();
         fs::write(&persist, "previous").unwrap();
@@ -297,5 +323,39 @@ mod tests {
             "idle\nnode2 0 0 0\nnode1 0 0 0\nnode3 0 0 0\nnode4 0 0 0\nge0 0 0 0\nge1 0 0 0\n"
         )
         .is_none());
+    }
+
+    #[test]
+    fn low_uplink_rates_require_the_named_override_before_rounding() {
+        let refusal = |body: &serde_json::Value| {
+            serde_json::from_value::<QosRequest>(body.clone())
+                .unwrap()
+                .refusal()
+        };
+        for port in [4, 5] {
+            for field in ["ingress", "egress"] {
+                let mut body = serde_json::json!({"action": "test", "ports": defaults()});
+                body["ports"][port][field] = 9_999.into();
+                assert!(refusal(&body).unwrap().contains("allow_low_uplink_rates"));
+                body["allow_low_uplink_rates"] = false.into();
+                assert_eq!(refusal(&body), Some(LOW_UPLINK_REFUSAL));
+                body["allow_low_uplink_rates"] = true.into();
+                assert!(refusal(&body).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn node_limits_unlimited_and_ten_mbit_do_not_need_an_override() {
+        let mut ports = defaults();
+        ports[0].ingress = 8;
+        ports[3].egress = 8;
+        ports[4].ingress = 10_000;
+        ports[5].egress = 10_000;
+        let request: QosRequest = serde_json::from_value(serde_json::json!({
+            "action": "test", "ports": ports
+        }))
+        .unwrap();
+        assert!(request.refusal().is_none());
     }
 }
