@@ -480,6 +480,15 @@ fn session_paths() -> Vec<(String, Value)> {
 /// Storage's default stays problem+json; its named errors already name the
 /// legacy envelope.
 fn access_paths() -> Vec<(String, Value)> {
+    let qos_ports = json!({ "type": "array", "minItems": 6, "maxItems": 6, "items": {
+        "type": "object", "required": ["name", "ingress", "egress", "priority"],
+        "properties": {
+            "name": { "enum": ["node1", "node2", "node3", "node4", "ge0", "ge1"] },
+            "ingress": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+            "egress": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+            "priority": { "type": "integer", "minimum": 0, "maximum": 7 }
+        }
+    }});
     let problem = json!({
         "description": "A refusal, RFC 9457.",
         "content": { "application/problem+json": { "schema": component_ref("Problem") } }
@@ -797,8 +806,8 @@ fn access_paths() -> Vec<(String, Value)> {
                 "summary": "Learned unicast MAC addresses on the switch",
                 "operationId": "getSwitchMacs",
                 "responses": {
-                    "200": { "description": "Entries with port, MAC address and optional VLAN ID." },
-                    "503": { "description": "The bridge forwarding database could not be read." },
+                    "200": { "description": "Up to 512 learned entries with port, MAC address and optional VLAN ID. The truncated flag indicates more entries were available." },
+                    "503": { "description": "The bridge dump could not be read or exceeded 256 KiB." },
                     "default": legacy
                 }
             }}),
@@ -818,7 +827,9 @@ fn access_paths() -> Vec<(String, Value)> {
                 "post": {
                     "summary": "Test, confirm, or revert a switch QoS policy",
                     "operationId": "changeSwitchQos",
-                    "description": "A test supplies all six ports in node1–node4, ge0, ge1 order. Rates are \
+                    "description": "A test requires expected_ports (the original GET ports) and ports (the new policy), \
+                                    both in node1–node4, ge0, ge1 order. Ingress enters the switch from the node \
+                                    or network. Egress leaves the switch toward the node or network. Rates are \
                                     integer kbit/s (zero means unlimited), and priority is 0–7. For either \
                                     direction on ge0 or ge1, a requested rate of 1–9999 kbit/s requires \
                                     `allow_low_uplink_rates: true` before rounding to 8 kbit/s steps. \
@@ -828,26 +839,28 @@ fn access_paths() -> Vec<(String, Value)> {
                                     node link, especially with sustained UDP traffic above the limit. \
                                     TCP usually adapts to the available throughput.",
                     "requestBody": { "required": true, "content": { "application/json": {
-                        "schema": { "type": "object", "required": ["action"], "properties": {
-                            "action": { "type": "string", "enum": ["test", "confirm", "revert"] },
-                            "id": { "type": "string" },
-                            "allow_low_uplink_rates": { "type": "boolean", "default": false, "description": "Acknowledge the risk of losing remote access during a low-rate uplink test." },
-                            "ports": { "type": "array", "minItems": 6, "maxItems": 6, "items": {
-                                "type": "object", "required": ["name", "ingress", "egress", "priority"],
-                                "properties": {
-                                    "name": { "enum": ["node1", "node2", "node3", "node4", "ge0", "ge1"] },
-                                    "ingress": { "type": "integer", "minimum": 0, "maximum": 1000000 },
-                                    "egress": { "type": "integer", "minimum": 0, "maximum": 1000000 },
-                                    "priority": { "type": "integer", "minimum": 0, "maximum": 7 }
-                                }
-                            }}
-                        }}
+                        "schema": { "type": "object", "required": ["action"],
+                            "if": { "properties": { "action": { "const": "test" } } },
+                            "then": { "required": ["ports", "expected_ports"] },
+                            "else": { "required": ["id"] },
+                            "properties": {
+                                "action": { "type": "string", "enum": ["test", "confirm", "revert"] },
+                                "id": { "type": "string" },
+                                "allow_low_uplink_rates": { "type": "boolean", "default": false, "description": "Acknowledge the risk of losing remote access during a low-rate uplink test." },
+                                "ports": qos_ports,
+                                "expected_ports": qos_ports
+                            }
+                        }
                     }}},
                     "responses": {
                         "200": { "description": "QoS state after the change." },
                         "400": { "description": "Invalid policy or trial ID. A low-uplink refusal names allow_low_uplink_rates in the response." },
                         "403": { "description": "Confirmation came from the board itself." },
-                        "409": { "description": "An address, switch or QoS trial is already pending, or the driver rejected the write. Reverting QoS remains available during other trials." },
+                        "409": { "description": "Another network trial is pending or the trial changed during confirmation or rollback." },
+                        "410": { "description": "The trial expired or was replaced." },
+                        "412": { "description": "The current policy no longer matches expected_ports." },
+                        "422": { "description": "The switch driver rejected the policy." },
+                        "428": { "description": "A test requires expected_ports from the original GET." },
                         "501": { "description": "The driver has no QoS control." },
                         "503": { "description": "QoS is temporarily unreadable." },
                         "default": legacy

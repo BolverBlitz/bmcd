@@ -303,7 +303,25 @@ async fn post_qos(
                 .insert_header(("Cache-Control", "no-store"))
                 .json(state))
         }
-        Err(status) => Ok(HttpResponse::build(status).finish()),
+        Err(status) => {
+            use actix_web::http::StatusCode;
+            let reason = match status {
+                StatusCode::PRECONDITION_REQUIRED => {
+                    "Include expected_ports from the QoS state at the start of the edit."
+                }
+                StatusCode::PRECONDITION_FAILED => {
+                    "The QoS policy changed. Reload the current ports before editing."
+                }
+                StatusCode::GONE => "This QoS trial expired or was replaced.",
+                StatusCode::CONFLICT => {
+                    "Another network change is pending or the trial changed during the request."
+                }
+                StatusCode::UNPROCESSABLE_ENTITY => "The switch driver rejected the QoS policy.",
+                StatusCode::BAD_REQUEST => "Invalid QoS policy, action or trial ID.",
+                _ => return Ok(HttpResponse::build(status).finish()),
+            };
+            Err(LegacyResponse::Error(status, reason.into()))
+        }
     }
 }
 

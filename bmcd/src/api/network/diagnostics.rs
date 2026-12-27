@@ -2,7 +2,7 @@
 //! Read-only DSA diagnostics. No client-supplied paths or commands.
 use crate::app::switch_info::switch_attribute;
 use actix_web::{web, HttpResponse};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::{
@@ -11,7 +11,12 @@ use std::{
     process::Stdio,
     time::{Duration, Instant},
 };
-use tokio::{process::Command, sync::Mutex, time::timeout};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+    sync::Mutex,
+    time::timeout,
+};
 
 const PORTS: [&str; 6] = ["node1", "node2", "node3", "node4", "ge0", "ge1"];
 
@@ -294,19 +299,28 @@ struct Entry {
     vlan: Option<u16>,
 }
 
-fn learned(raw: &[u8], flat: bool) -> Option<Vec<Entry>> {
-    let rows = serde_json::from_slice::<Vec<Value>>(raw).ok()?;
+const MAX_FDB_BYTES: usize = 256 * 1024;
+const MAX_MACS: usize = 512;
+
+// Borrow only the fields we use instead of building a JSON tree for the dump.
+#[derive(Deserialize)]
+struct BridgeRow<'a> {
+    ifname: Option<&'a str>,
+    mac: Option<&'a str>,
+    state: Option<&'a str>,
+    vlan: Option<u64>,
+}
+
+fn learned(raw: &[u8], flat: bool) -> Option<(Vec<Entry>, bool)> {
+    let rows = serde_json::from_slice::<Vec<BridgeRow<'_>>>(raw).ok()?;
     let mut entries = BTreeSet::new();
     let mut with_vid = BTreeSet::new();
     for row in rows {
-        let (Some(port), Some(mac)) = (row["ifname"].as_str(), row["mac"].as_str()) else {
+        let (Some(port), Some(mac)) = (row.ifname, row.mac) else {
             continue;
         };
         if !(PORTS.contains(&port) || port == "bond0")
-            || !matches!(
-                row["state"].as_str(),
-                Some("" | "dynamic" | "reachable" | "stale")
-            )
+            || !matches!(row.state, Some("" | "dynamic" | "reachable" | "stale"))
             || mac.len() != 17
             || mac == "00:00:00:00:00:00"
             || !mac.bytes().enumerate().all(|(i, b)| {
@@ -321,7 +335,7 @@ fn learned(raw: &[u8], flat: bool) -> Option<Vec<Entry>> {
             continue;
         }
         let mac = mac.to_ascii_lowercase();
-        let vlan = match row["vlan"].as_u64() {
+        let vlan = match row.vlan {
             Some(vid @ 1..=4094) => Some(vid as u16),
             Some(0) | None if flat => Some(1),
             Some(0) | None => None,
@@ -338,14 +352,40 @@ fn learned(raw: &[u8], flat: bool) -> Option<Vec<Entry>> {
     }
     // iproute2 reports the same address via br0 and via the ASIC ("self").
     // Only collapse an unspecified VID if a more precise row exists.
-    Some(
-        entries
-            .into_iter()
-            .filter(|entry| {
-                entry.vlan.is_some() || !with_vid.contains(&(entry.port.clone(), entry.mac.clone()))
-            })
-            .collect(),
-    )
+    let mut result: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| {
+            entry.vlan.is_some() || !with_vid.contains(&(entry.port.clone(), entry.mac.clone()))
+        })
+        .take(MAX_MACS + 1)
+        .collect();
+    let truncated = result.len() > MAX_MACS;
+    result.truncate(MAX_MACS);
+    Some((result, truncated))
+}
+
+async fn bounded_dump(stdout: impl AsyncRead + Unpin) -> Option<Vec<u8>> {
+    // Read one byte past the cap to distinguish an exact fit from partial JSON.
+    let mut bytes = Vec::new();
+    stdout
+        .take((MAX_FDB_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .ok()?;
+    (bytes.len() <= MAX_FDB_BYTES).then_some(bytes)
+}
+
+async fn bridge_dump() -> Option<Vec<u8>> {
+    let mut child = Command::new("/sbin/bridge")
+        .args(["-j", "fdb", "show", "br", "br0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let bytes = bounded_dump(child.stdout.take()?).await?;
+    child.wait().await.ok()?.success().then_some(bytes)
 }
 
 // Each bridge dump scans the ASIC. Coalesce concurrent browser requests.
@@ -357,22 +397,14 @@ pub(super) async fn macs() -> HttpResponse {
             return response(data);
         }
     }
-    let dump = Command::new("/sbin/bridge")
-        .args(["-j", "fdb", "show", "br", "br0"])
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let Ok(Ok(out)) = timeout(Duration::from_secs(4), dump).await else {
+    let Ok(Some(out)) = timeout(Duration::from_secs(4), bridge_dump()).await else {
         return HttpResponse::ServiceUnavailable().finish();
     };
-    if !out.status.success() {
-        return HttpResponse::ServiceUnavailable().finish();
-    }
     let flat = read("/sys/class/net/br0/bridge/vlan_filtering") == "0";
-    let Some(rows) = learned(&out.stdout, flat) else {
+    let Some((rows, truncated)) = learned(&out, flat) else {
         return HttpResponse::ServiceUnavailable().finish();
     };
-    let data = json!({"entries":rows});
+    let data = json!({"entries":rows, "truncated": truncated});
     let result = response(&data);
     *cache = Some((Instant::now(), data));
     result
@@ -518,7 +550,8 @@ mod tests {
             {"mac":"01:00:00:00:00:01","ifname":"ge0","state":""},
             {"mac":"02:00:00:00:00:01","ifname":"br0","state":""}
         ]"#;
-        let rows = learned(raw, false).unwrap();
+        let (rows, truncated) = learned(raw, false).unwrap();
+        assert!(!truncated);
         assert_eq!(
             rows.iter().map(|r| r.vlan).collect::<Vec<_>>(),
             [Some(2), Some(12), None]
@@ -528,10 +561,41 @@ mod tests {
                 br#"[{"ifname":"ge0","mac":"06:bb:00:00:00:aa","state":""}]"#,
                 true
             )
-            .unwrap()[0]
+            .unwrap()
+            .0[0]
                 .vlan,
             Some(1)
         );
         assert!(learned(b"error", false).is_none());
+    }
+
+    #[tokio::test]
+    async fn bridge_output_is_bounded_even_without_eof() {
+        let bytes = vec![b' '; MAX_FDB_BYTES + 20];
+        assert_eq!(
+            bounded_dump(&bytes[..MAX_FDB_BYTES]).await.unwrap().len(),
+            MAX_FDB_BYTES
+        );
+        let mut input = bytes.as_slice();
+        assert!(bounded_dump(&mut input).await.is_none());
+        assert_eq!(input.len(), 19);
+    }
+
+    #[test]
+    fn mac_limit_applies_after_deduplication() {
+        let mut rows: Vec<_> = (0..=MAX_MACS)
+            .map(|n| {
+                json!({"ifname":"ge0", "state":"dynamic",
+                "mac":format!("02:00:00:00:{:02x}:{:02x}", n / 256, n % 256)})
+            })
+            .collect();
+        let parse = |rows: &[Value]| learned(&serde_json::to_vec(rows).unwrap(), true).unwrap();
+        let (entries, truncated) = parse(&rows);
+        assert!(truncated);
+        assert_eq!(entries.len(), MAX_MACS);
+        rows[MAX_MACS] = rows[0].clone();
+        let (entries, truncated) = parse(&rows);
+        assert!(!truncated);
+        assert_eq!(entries.len(), MAX_MACS);
     }
 }

@@ -37,6 +37,7 @@ pub(crate) struct QosRequest {
     pub(crate) action: String,
     #[serde(default)]
     ports: Vec<QosPort>,
+    expected_ports: Option<Vec<QosPort>>,
     #[serde(default)]
     id: String,
     #[serde(default)]
@@ -207,31 +208,93 @@ fn confirm(dev: &Path, persist: &Path, current: &QosState) -> Result<(), StatusC
 }
 
 pub(crate) fn apply(request: QosRequest) -> Result<QosState, StatusCode> {
-    let dev = switch_attribute("tp2_qos");
-    let current = state(&dev)?;
+    apply_at(request, &switch_attribute("tp2_qos"), Path::new(PERSIST))
+}
+
+fn apply_at(request: QosRequest, dev: &Path, persist: &Path) -> Result<QosState, StatusCode> {
+    // The caller holds the switch turn across both the comparison and the write.
+    let current = state(dev)?;
     match request.action.as_str() {
         "test" => {
             let ports = trial_ports(request.ports).ok_or(StatusCode::BAD_REQUEST)?;
+            let expected = request
+                .expected_ports
+                .ok_or(StatusCode::PRECONDITION_REQUIRED)?;
             if current.pending {
                 return Err(StatusCode::CONFLICT);
             }
-            fs::write(&dev, encode(&ports)).map_err(|_| StatusCode::CONFLICT)?;
+            if expected != current.ports {
+                return Err(StatusCode::PRECONDITION_FAILED);
+            }
+            fs::write(dev, encode(&ports)).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
         }
-        "confirm" | "revert" if current.pending && current.id == request.id => {
+        "confirm" | "revert" if !request.id.is_empty() => {
+            if !current.pending || current.id != request.id {
+                return Err(StatusCode::GONE);
+            }
             if request.action == "confirm" {
-                confirm(&dev, Path::new(PERSIST), &current)?;
+                confirm(dev, persist, &current)?;
             } else {
-                fs::write(&dev, format!("revert {}\n", current.id))
+                fs::write(dev, format!("revert {}\n", current.id))
                     .map_err(|_| StatusCode::CONFLICT)?;
             }
         }
         _ => return Err(StatusCode::BAD_REQUEST),
     }
-    state(&dev)
+    state(dev)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stale_or_missing_baseline_cannot_replace_a_confirmed_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = dir.path().join("tp2_qos");
+        let mut saved = defaults();
+        saved[5].egress = 80_000;
+        let original = format!("idle\n{}", encode(&saved));
+        fs::write(&dev, &original).unwrap();
+        let mut body = serde_json::json!({"action": "test", "ports": defaults()});
+        let submit = |body: &serde_json::Value| {
+            apply_at(
+                serde_json::from_value(body.clone()).unwrap(),
+                &dev,
+                &dir.path().join("qos.conf"),
+            )
+            .unwrap_err()
+        };
+        assert_eq!(submit(&body), StatusCode::PRECONDITION_REQUIRED);
+        body["expected_ports"] = serde_json::json!(defaults());
+        assert_eq!(submit(&body), StatusCode::PRECONDITION_FAILED);
+        assert_eq!(fs::read_to_string(&dev).unwrap(), original);
+
+        body["expected_ports"] = serde_json::json!(saved);
+        // A regular file records the write but cannot synthesize driver readback.
+        assert_eq!(submit(&body), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(fs::read_to_string(&dev).unwrap(), encode(&defaults()));
+    }
+
+    #[test]
+    fn an_expired_id_cannot_confirm_or_revert_a_different_trial() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = dir.path().join("tp2_qos");
+        for header in ["idle", "pending 10 42"] {
+            let original = format!("{header}\n{}", encode(&defaults()));
+            fs::write(&dev, &original).unwrap();
+            for action in ["confirm", "revert"] {
+                let request = serde_json::from_value(serde_json::json!({
+                    "action": action, "id": "41"
+                }))
+                .unwrap();
+                assert_eq!(
+                    apply_at(request, &dev, &dir.path().join("qos.conf")).unwrap_err(),
+                    StatusCode::GONE
+                );
+                assert_eq!(fs::read_to_string(&dev).unwrap(), original);
+            }
+        }
+    }
 
     #[test]
     fn only_a_pending_header_blocks_switch_changes() {
