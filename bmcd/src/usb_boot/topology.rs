@@ -296,8 +296,8 @@ mod tests {
     ///
     ///   node 2 requested on 1-1.2; found Rockusb on 2-1.2 instead
     ///
-    /// about a module that was entirely healthy. Measured on bmc-2 on
-    /// 2026-09-11.
+    /// about a module that was entirely healthy. Measured on one of our
+    /// boards on 2026-09-11.
     #[test]
     fn the_same_hub_port_is_the_same_node_on_either_bus() {
         let dir = tempdir("companion");

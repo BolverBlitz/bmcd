@@ -147,7 +147,7 @@ where
         // A proxy holding a certificate from our CA, naming the human it
         // already authenticated. This is the only way in that is neither a
         // password nor a session token, and it is what lets the fleet
-        // interface be exposed while a board is not (SQU-136).
+        // interface be exposed while a board is not.
         //
         // Note what is NOT happening: the certificate does not authorise
         // anything by itself, and a trusted proxy that names nobody falls
@@ -1346,7 +1346,7 @@ mod tests {
             .expect("the challenge is text")
     }
 
-    // ---- the proxy identity path (SQU-136) --------------------------------
+    // ---- the proxy identity path --------------------------------
     //
     // These four are the security contract of the whole feature, and the
     // first is the one that matters: an identity header on its own must buy
@@ -1740,7 +1740,7 @@ mod tests {
                 .expect("a client");
             let mut request = client.get(format!("http://{address}/api/bmc/access/ssh-keys"));
             if named {
-                request = request.header(IDENTITY_HEADER, "oleg@tsarev.id");
+                request = request.header(IDENTITY_HEADER, "you@example.com");
             }
             let status = request.send().await.expect("an answer").status();
             assert_eq!(status.as_u16(), expected, "{verified} {named}");
@@ -2248,11 +2248,11 @@ mod tests {
 
     #[test]
     fn verified_proxy_naming_a_user_is_a_user() {
-        let who = decide_proxied_identity(Some(&verified()), Some("oleg@tsarev.id"));
+        let who = decide_proxied_identity(Some(&verified()), Some("you@example.com"));
 
         assert_eq!(
             who,
-            Some(("oleg@tsarev.id".to_string(), "CN=envoy.hive".to_string()))
+            Some(("you@example.com".to_string(), "CN=envoy.hive".to_string()))
         );
     }
 
@@ -2285,11 +2285,11 @@ mod tests {
 
     #[test]
     fn the_name_is_trimmed_not_rejected() {
-        let who = decide_proxied_identity(Some(&verified()), Some("  oleg@tsarev.id  "));
+        let who = decide_proxied_identity(Some(&verified()), Some("  you@example.com  "));
 
         assert_eq!(
             who.map(|(name, _)| name),
-            Some("oleg@tsarev.id".to_string())
+            Some("you@example.com".to_string())
         );
     }
 }

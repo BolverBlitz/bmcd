@@ -146,9 +146,9 @@ impl From<SerialError> for LegacyResponse {
 ///
 /// `api::access` returns `Result<HttpResponse, LegacyResponse>` directly to
 /// actix, which routes an `Err` through here — so its refusals all answered
-/// 500. Measured on bmc-2 the hour it was flashed: "the current password is
-/// wrong" and "the new password is too short" both came back 500, which tells
-/// a client the board is broken rather than that the request was.
+/// 500. Measured on one of our boards the hour it was flashed: "the current
+/// password is wrong" and "the new password is too short" both came back 500,
+/// which tells a client the board is broken rather than that the request was.
 ///
 /// The body is built by the same `From<LegacyResponse> for HttpResponse` the
 /// success path uses, so a refusal has one shape wherever it came from.

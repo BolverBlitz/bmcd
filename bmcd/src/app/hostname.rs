@@ -165,7 +165,7 @@ mod tests {
     fn a_qualified_name_is_not_a_hostname() {
         // mdnsd would advertise `a.b.local`, and `about` would report a name
         // that is not what anything else on the network calls the board.
-        assert!(validate("hive-a-bmc.excavador.xyz").is_err());
+        assert!(validate("bmc-1.example.com").is_err());
         assert!(validate("bmc.local").is_err());
     }
 

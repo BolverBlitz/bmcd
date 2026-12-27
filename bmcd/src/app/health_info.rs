@@ -68,8 +68,8 @@ pub struct Memory {
     /// Board-level memory says the board is being consumed; it cannot say by
     /// what. On 2026-09-09 the board wedged after losing 1 MB a minute under
     /// polling and the metrics could only show the total falling, so the
-    /// diagnosis had to be argued from timing rather than read off
-    /// (SQU-172). One number closes that gap.
+    /// diagnosis had to be argued from timing rather than read off.
+    /// One number closes that gap.
     pub self_resident_bytes: Option<u64>,
     /// How many threads this daemon has, from `/proc/self/status`.
     ///
@@ -79,7 +79,7 @@ pub struct Memory {
     /// together, because every thread carries a stack.
     ///
     /// Without it the two are indistinguishable from the outside, which is
-    /// the position SQU-172 left us in: memory falling about a megabyte a
+    /// the position that wedge left us in: memory falling about a megabyte a
     /// minute with no way to say whether it was allocations or threads.
     pub self_threads: Option<u64>,
 }
@@ -420,7 +420,7 @@ fn parse_tracking(output: &str) -> Option<Tracking> {
     seen.then_some(tracking)
 }
 
-/// `C0A84D01 (192.168.77.1)` -- the name if chrony resolved one, the hex
+/// `C0000201 (192.0.2.1)` -- the name if chrony resolved one, the hex
 /// reference id if it did not, and nothing for the all-zero id an
 /// undisciplined chrony reports.
 fn parse_reference_id(value: &str) -> Option<String> {
@@ -461,7 +461,7 @@ mod tests {
     /// are the board's; the reference address and the lines this parser does
     /// not read are a stand-in for the shape of the output.
     const CHRONY_TRACKING: &str = concat!(
-        "Reference ID    : C0A84D01 (192.168.77.1)\n",
+        "Reference ID    : C0000201 (192.0.2.1)\n",
         "Stratum         : 3\n",
         "Ref time (UTC)  : Mon Sep 07 19:30:22 2026\n",
         "System time     : 0.000003077 seconds slow of NTP time\n",
@@ -597,7 +597,7 @@ mod tests {
         .clock;
 
         assert_eq!(clock.synchronised, Some(true));
-        assert_eq!(clock.source.as_deref(), Some("192.168.77.1"));
+        assert_eq!(clock.source.as_deref(), Some("192.0.2.1"));
         assert_eq!(clock.stratum, Some(3));
         assert_eq!(
             clock.offset_seconds,
@@ -630,13 +630,13 @@ mod tests {
     #[test]
     fn a_reference_id_without_a_name_is_the_id() {
         let tracking = parse_tracking(concat!(
-            "Reference ID    : C0A84D01\n",
+            "Reference ID    : C0000201\n",
             "Stratum         : 2\n",
             "Leap status     : Normal\n",
         ))
         .expect("tracking");
 
-        assert_eq!(tracking.source.as_deref(), Some("C0A84D01"));
+        assert_eq!(tracking.source.as_deref(), Some("C0000201"));
         assert_eq!(tracking.synchronised, Some(true));
     }
 

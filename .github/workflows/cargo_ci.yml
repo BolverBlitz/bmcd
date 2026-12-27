@@ -120,7 +120,7 @@ jobs:
     # purpose, and the sysroot step follows the runner's codename.
     runs-on: ubuntu-24.04
 
-    # Cost one firmware build round trip on 2026-09-09 (SQU-171). bmcd 2.15.0
+    # Cost one firmware build round trip on 2026-09-09. bmcd 2.15.0
     # multiplied two `statvfs` counts. They are `u64` on x86-64 and **`u32` on
     # this board's 32-bit ARM**, so every job above was green and the Buildroot
     # cross-compile failed two hours later -- which was, until this job, the
