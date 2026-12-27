@@ -243,9 +243,9 @@ fn is_link_local(ip: &std::net::IpAddr) -> bool {
 
 /// True when one of the certificate's names points at this board.
 ///
-/// THE TEXT COMPARISON IS NOT ENOUGH, and a real board proved it. bmc-2 knows
-/// itself as `bmc-2`; its DHCP search domain is `haarlem.internal`; and the
-/// certificate its own authority issued names `bmc-2.haarlem.lan`. Three
+/// THE TEXT COMPARISON IS NOT ENOUGH, and a real board proved it. That board
+/// knows itself as `bmc-2`; its DHCP search domain is `example.internal`; and
+/// the certificate its own authority issued names `bmc-2.example.lan`. Three
 /// different answers to "what is this board called", none of them wrong, and
 /// only one of them written anywhere the board can read.
 ///
@@ -769,7 +769,7 @@ mod tests {
     ///
     /// A real success cannot be asserted here without depending on this
     /// machine's DNS, so it is not: the board is where that was proved, and
-    /// both of bmc-2's certificate names resolve to bmc-2's own address there.
+    /// both of that board's certificate names resolve to its own address there.
     #[tokio::test]
     async fn the_resolver_matches_nothing_it_cannot_verify() {
         // RFC 2606 reserves `.example`, so this can never resolve anywhere.

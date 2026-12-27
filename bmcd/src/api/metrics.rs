@@ -89,9 +89,9 @@ pub struct NodePower {
 /// network; and the BMC reports its rail on. `tpi usb status` cannot separate
 /// the two either -- it prints the same route for `UsbA` and `Flashing`.
 ///
-/// Measured on hive-6, 2026-09-12: twenty minutes spent on a module that
-/// looked dead, with the one fact that explained it sitting unexported in the
-/// daemon's own database.
+/// Measured on one of our nodes, 2026-09-12: twenty minutes spent on a module
+/// that looked dead, with the one fact that explained it sitting unexported in
+/// the daemon's own database.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbTopology {
     /// `node1`..`node4`, spelled as the power families spell it.
@@ -137,7 +137,7 @@ impl UsbTopology {
 /// disk now. Replacing the file and not restarting is exactly the situation
 /// where a fresh read would lie.
 ///
-/// It exists because of SQU-115: a board served a certificate that had expired
+/// It exists because a board served a certificate that had expired
 /// more than a year earlier and nothing anywhere said so. A number a scrape
 /// can alert on is the difference between that and a calendar reminder
 /// somebody stops reading.
@@ -1164,7 +1164,7 @@ mod tests {
                         },
                     ],
                     synchronised: Some(true),
-                    source: Some("192.168.77.1".to_string()),
+                    source: Some("192.0.2.1".to_string()),
                     stratum: Some(3),
                     offset_seconds: Some(-0.000003077),
                     measured_by: Some("chronyc tracking".to_string()),
@@ -1561,7 +1561,7 @@ mod tests {
     /// emitted as a header with no samples: a scraper reading `# TYPE` with
     /// nothing under it learns the metric exists and is unset, which is not
     /// what "this board has no thermal zone" means.
-    /// The metric that would have named hive-6's fault in one query.
+    /// The metric that would have named that node's fault in one query.
     ///
     /// A module left in flash mode looks exactly like dead hardware from
     /// every remote angle -- silent console, unreachable, rail reported on --
