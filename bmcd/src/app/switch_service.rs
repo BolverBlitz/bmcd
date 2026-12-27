@@ -34,9 +34,9 @@
 //! ## Where it is written, and when
 //!
 //! Write `/etc/bmcd/switch.json` on confirmation and when dropping failed
-//! speed overrides at boot. A reboot
-//! in the middle of an unconfirmed change finds the previous document there,
-//! because the pending one was never written.
+//! speed overrides at boot. Before applying a trial, save its target in
+//! /run. A daemon restart needs that baseline to undo the trial. A reboot
+//! discards it along with the kernel settings it describes.
 
 use crate::app::address_applier::{ApplyError, Exec, SystemExec};
 use crate::app::address_document::parse;
@@ -147,6 +147,7 @@ pub struct SwitchService {
     /// did here itself, because the future that started it may be gone.
     inner: Arc<Mutex<Inner>>,
     path: PathBuf,
+    trial_path: PathBuf,
     /// `/etc/network/interfaces` twin of the switch document.
     interfaces_path: PathBuf,
     /// Where to look for `br0`; the kernel's, unless a test says otherwise.
@@ -198,6 +199,11 @@ impl SwitchService {
                 running: Preset::flat().expand(),
                 replaces_hand_written: false,
             })),
+            trial_path: if path == Path::new(SWITCH_CONFIG) {
+                "/run/bmcd/switch-trial.json".into()
+            } else {
+                path.with_extension("trial")
+            },
             path,
             interfaces_path: PathBuf::from(INTERFACES_FILE),
             net_class: NET_CLASS.into(),
@@ -395,7 +401,7 @@ impl SwitchService {
     ///
     /// Two ways this does nothing, and both matter.
     ///
-    /// **Nothing was ever confirmed**, which is the common case and is how a
+    /// **No trial and nothing was ever confirmed**, which is how a
     /// board that has never been configured behaves exactly as it always did.
     ///
     /// **The settings layer is temporary.** The mount table is the authority,
@@ -418,12 +424,31 @@ impl SwitchService {
         }
         let turn = self.switch_turn().await;
         let mut inner = self.inner.lock().await;
-        let Some(document) = inner.state.confirmed().cloned() else {
-            return Ok(());
+        // A service restart leaves both the ASIC and the PHY advertisements
+        // intact. VLAN readback alone cannot identify the changes to undo.
+        let trial = read_trial(&self.trial_path)?;
+        let document = match inner.state.confirmed() {
+            Some(document) => document.clone(),
+            None if trial.is_none() => return Ok(()),
+            None if !self.path.try_exists().map_err(SwitchError::Io)? => Preset::flat().expand(),
+            None => {
+                return Err(SwitchError::Invalid(
+                    "Cannot read the confirmed switch configuration for trial recovery.".into(),
+                ))
+            }
         };
 
         if document.second_uplink == SecondUplink::ActiveBackup && !self.supports_active_backup() {
             return Err(SwitchError::Invalid("Cannot restore active-backup without hardware failover support and the bond executor.".into()));
+        }
+
+        if let Some(trial) = trial {
+            if inner.state.confirmed() != Some(&trial) {
+                drop(inner);
+                return self.recover_trial(turn, trial, document).await;
+            }
+            // Crash after committing switch.json but before unlinking.
+            clear_trial(&self.trial_path);
         }
 
         let (baseline, skip_rewrite) = with_interfaces_lock(|| -> Result<_, SwitchError> {
@@ -511,6 +536,42 @@ impl SwitchService {
         self.run_boot_plan(turn, commands, document).await?;
         tracing::info!("switch configuration applied from {}", self.path.display());
         Ok(())
+    }
+
+    async fn recover_trial(
+        &self,
+        turn: SwitchTurn,
+        mut trial: SwitchDocument,
+        previous: SwitchDocument,
+    ) -> Result<(), SwitchError> {
+        // Confirmation writes interfaces first. Repair only that interrupted
+        // write, leaving unrelated or hand-written files alone.
+        let twin = with_interfaces_lock(|| {
+            let disk = std::fs::read_to_string(&self.interfaces_path).unwrap_or_default();
+            if switch_from_header(&disk).as_ref() == Some(&trial) {
+                self.write_interfaces_twin(&previous, false)?;
+            }
+            Ok(())
+        });
+        // A restart may also interrupt a mode change between delete and
+        // create. Never infer ownership of a bond from its presence alone.
+        if trial.second_uplink.bond_mode() != previous.second_uplink.bond_mode() {
+            if !self.bond_present() {
+                trial.second_uplink = SecondUplink::Redundant;
+                trial.ports.remove(&PortId::Bond0);
+            } else {
+                trial.second_uplink = bond_mode_in(&self.net_class)
+                    .filter(|&mode| mode == trial.second_uplink || mode == previous.second_uplink)
+                    .ok_or_else(|| {
+                        SwitchError::BondExists(
+                            "Cannot identify bond0 from the interrupted switch trial.".into(),
+                        )
+                    })?;
+            }
+        }
+        tracing::warn!("reverting an interrupted switch trial");
+        self.carry_out(turn, Effect::Apply(previous), trial).await?;
+        twin
     }
 
     pub async fn view(&self) -> SwitchView {
@@ -628,6 +689,7 @@ impl SwitchService {
         if let Effect::Apply(document) = effect {
             let previous = inner.running.clone();
             let commands = plan(&previous, &document);
+            let trial_path = self.trial_path.clone();
             // A failure here leaves the switch part-way. Undo what it did,
             // best-effort (steps that never ran usually fail too), and then
             // drop the pending change. What is undone is only what this apply
@@ -642,11 +704,20 @@ impl SwitchService {
             let net_class = self.net_class.clone();
             let shared = Arc::clone(&self.inner);
             Self::run_owning_turn(turn, move || -> Result<(), SwitchError> {
+                let record = serde_json::to_vec(&document)
+                    .map_err(std::io::Error::other)
+                    .and_then(|bytes| write_durably(&trial_path, &bytes));
+                if let Err(e) = record {
+                    let _ = shared.blocking_lock().state.revert(SystemTime::now());
+                    return Err(SwitchError::Io(e));
+                }
                 let (done, outcome) = run_plan(exec.as_ref(), &commands);
                 if let Err(e) = outcome {
                     let bond_created = commands.iter().take(done).any(creates_bond);
                     let undo = undo_plan(&previous, &document, bond_created);
-                    let _ = run_best_effort(exec.as_ref(), &undo);
+                    if run_best_effort(exec.as_ref(), &undo).is_ok() {
+                        clear_trial(&trial_path);
+                    }
                     let running = running_from_kernel(exec.as_ref(), &net_class, &previous);
                     let mut inner = shared.blocking_lock();
                     inner.running = running;
@@ -761,6 +832,7 @@ impl SwitchService {
         )
         .map_err(SwitchError::Io)?;
         inner.state.confirm(token, now)?;
+        clear_trial(&self.trial_path);
         inner.replaces_hand_written = false;
         tracing::info!(
             "switch configuration confirmed and persisted ({}, {})",
@@ -887,13 +959,17 @@ impl SwitchService {
             return Ok(());
         };
         let commands = plan(&running, &document);
+        let trial_path = self.trial_path.clone();
         let exec = Arc::clone(&self.exec);
         let net_class = self.net_class.clone();
         let shared = Arc::clone(&self.inner);
         Self::run_owning_turn(turn, move || -> Result<(), SwitchError> {
             let outcome = run_best_effort(exec.as_ref(), &commands);
             let next = match &outcome {
-                Ok(()) => document,
+                Ok(()) => {
+                    clear_trial(&trial_path);
+                    document
+                }
                 Err(_) => running_from_kernel(exec.as_ref(), &net_class, &document),
             };
             shared.blocking_lock().running = next;
@@ -976,6 +1052,33 @@ impl SwitchService {
 /// Where the kernel exposes network interfaces.
 pub const NET_CLASS: &str = "/sys/class/net";
 
+fn read_trial(path: &Path) -> Result<Option<SwitchDocument>, SwitchError> {
+    match std::fs::read(path) {
+        Ok(raw) => serde_json::from_slice(&raw)
+            .map(Some)
+            .map_err(|e| SwitchError::Io(std::io::Error::other(e))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(SwitchError::Io(e)),
+    }
+}
+
+fn clear_trial(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!("could not clear {}: {e}", path.display());
+        }
+    }
+}
+
+fn bond_mode_in(net_class: &Path) -> Option<SecondUplink> {
+    let mode = std::fs::read_to_string(net_class.join(BOND).join("bonding/mode")).ok()?;
+    match mode.split_whitespace().next()? {
+        "active-backup" => Some(SecondUplink::ActiveBackup),
+        "802.3ad" => Some(SecondUplink::Lag),
+        _ => None,
+    }
+}
+
 fn bond_present_in(net_class: &Path) -> bool {
     net_class.join(BOND).exists()
 }
@@ -1029,12 +1132,8 @@ fn running_from_kernel(
     // VLANs show bond membership but cannot distinguish failover from LACP
     // after a failed change between the two modes.
     if document.second_uplink.bonded() {
-        if let Ok(mode) = std::fs::read_to_string(net_class.join(BOND).join("bonding/mode")) {
-            match mode.split_whitespace().next() {
-                Some("active-backup") => document.second_uplink = SecondUplink::ActiveBackup,
-                Some("802.3ad") => document.second_uplink = SecondUplink::Lag,
-                _ => {}
-            }
+        if let Some(mode) = bond_mode_in(net_class) {
+            document.second_uplink = mode;
         }
     }
     document
@@ -1490,6 +1589,139 @@ mod tests {
     }
 
     // ---- boot heal --------------------------------------------------------
+
+    fn restart(rig: &Rig) -> SwitchService {
+        rig.exec.forget();
+        let mut service = SwitchService::load(&rig.switch)
+            .with_interfaces_path(&rig.interfaces)
+            .with_net_class(&rig.service.net_class)
+            .with_bond_executors(executor(rig.dir.path()))
+            .with_exec(rig.exec.clone());
+        service.backup_capability = rig.service.backup_capability.clone();
+        service
+    }
+
+    #[tokio::test]
+    async fn restart_restores_auto_even_on_the_first_trial() {
+        let flat = Preset::flat().expand();
+        for rig in [
+            rig("first-trial", false, false, None),
+            booted("saved-auto", &flat, false, false),
+        ] {
+            rig.service.boot_apply().await.unwrap();
+            let confirmed = rig.service.view().await.confirmed;
+            let mut trial = flat.clone();
+            trial.link_speeds.insert(PortId::Ge0, 10);
+            rig.service
+                .apply(trial, DEFAULT_WINDOW, false)
+                .await
+                .unwrap();
+            let service = restart(&rig);
+            service.boot_apply().await.unwrap();
+            assert_eq!(rig.exec.ran(), ["switch-link-speed ge0 auto"]);
+            assert_eq!(service.view().await.running, flat);
+            assert_eq!(service.view().await.confirmed, confirmed);
+            assert!(!service.trial_path.exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn restart_replaces_the_trial_bond_even_when_vlans_match() {
+        let lacp = lag_trunk();
+        let mut backup = lacp.clone();
+        backup.second_uplink = SecondUplink::ActiveBackup;
+        for (saved, trial) in [(&lacp, &backup), (&backup, &lacp)] {
+            let mut rig = booted("restart-bond", saved, true, true);
+            rig.service.backup_capability = rig.dir.path().join("tp2_active_backup");
+            std::fs::write(&rig.service.backup_capability, "1\n").unwrap();
+            rig.exec.set_vlans(&show_vlans_json(saved));
+            rig.service.boot_apply().await.unwrap();
+            rig.service
+                .apply(trial.clone(), DEFAULT_WINDOW, false)
+                .await
+                .unwrap();
+            let bond = rig.service.net_class.join("bond0/bonding");
+            std::fs::create_dir_all(&bond).unwrap();
+            std::fs::write(bond.join("mode"), trial.second_uplink.bond_mode().unwrap()).unwrap();
+            let service = restart(&rig);
+            service.boot_apply().await.unwrap();
+            assert!(rig.exec.ran_any("link delete bond0"));
+            assert!(rig.exec.ran_any(&format!(
+                "type bond mode {}",
+                saved.second_uplink.bond_mode().unwrap()
+            )));
+            assert!(rig.exec.ran_any("vlan add dev bond0"));
+            assert_eq!(&service.view().await.running, saved);
+        }
+    }
+
+    #[tokio::test]
+    async fn restart_removes_a_trial_bond_only_once() {
+        let rig = rig("trial-bond", false, false, None);
+        rig.service
+            .apply(lag_flat(), DEFAULT_WINDOW, false)
+            .await
+            .unwrap();
+        let bond = rig.service.net_class.join("bond0/bonding");
+        std::fs::create_dir_all(&bond).unwrap();
+        std::fs::write(bond.join("mode"), "802.3ad 4\n").unwrap();
+        restart(&rig).boot_apply().await.unwrap();
+        assert!(rig.exec.ran_any("link delete bond0"));
+        assert!(rig.exec.ran_any("ge0 master br0"));
+        restart(&rig).boot_apply().await.unwrap();
+        assert!(rig.exec.ran().is_empty());
+    }
+
+    #[tokio::test]
+    async fn restart_keeps_a_commit_that_preceded_trial_cleanup() {
+        let rig = rig("committed", false, false, None);
+        let mut saved = Preset::flat().expand();
+        saved.link_speeds.insert(PortId::Ge0, 10);
+        let pending = rig
+            .service
+            .apply(saved.clone(), DEFAULT_WINDOW, false)
+            .await
+            .unwrap();
+        let record = std::fs::read(&rig.service.trial_path).unwrap();
+        rig.service.confirm(&pending.token).await.unwrap();
+        assert!(!rig.service.trial_path.exists());
+        std::fs::write(&rig.service.trial_path, record).unwrap();
+        let service = restart(&rig);
+        service.boot_apply().await.unwrap();
+        assert_eq!(rig.exec.ran(), ["switch-link-speed ge0 10"]);
+        assert_eq!(service.view().await.running, saved);
+        assert!(!service.trial_path.exists());
+    }
+
+    #[tokio::test]
+    async fn a_trial_needs_a_recovery_record_before_the_first_command() {
+        let rig = rig("trial-write-failed", false, false, None);
+        block_writes_to(&rig.service.trial_path);
+        assert!(matches!(
+            rig.service.apply(trunk(), DEFAULT_WINDOW, false).await,
+            Err(SwitchError::Io(_))
+        ));
+        assert!(rig.exec.ran().is_empty());
+        assert!(rig.service.view().await.pending.is_none());
+    }
+
+    #[tokio::test]
+    async fn failed_recovery_is_retried_on_the_next_restart() {
+        let rig = rig("trial-retry", false, false, None);
+        let mut trial = Preset::flat().expand();
+        trial.link_speeds.insert(PortId::Ge0, 10);
+        rig.service
+            .apply(trial, DEFAULT_WINDOW, false)
+            .await
+            .unwrap();
+        rig.exec.fail("switch-link-speed ge0 auto");
+        restart(&rig).boot_apply().await.unwrap_err();
+        assert!(rig.service.trial_path.exists());
+        rig.exec.failing.lock().unwrap().clear();
+        restart(&rig).boot_apply().await.unwrap();
+        assert!(rig.exec.ran_any("switch-link-speed ge0 auto"));
+        assert!(!rig.service.trial_path.exists());
+    }
 
     #[tokio::test]
     async fn legacy_saves_preserve_speeds_and_validate_the_resulting_lacp_pair() {

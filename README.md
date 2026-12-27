@@ -123,8 +123,13 @@ missing override. Confirm from another machine with `"action": "confirm"` and
 the trial `id` within 120 seconds to save the policy and restore it at boot.
 Without confirmation the driver rolls back the trial.
 
-Rate limiting can make the RTL8370MB send IEEE 802.3x pause frames toward a
-node. A large mismatch between the node's link speed and its limit can stall or
+While an ingress limit is active, the RTL8370MB driver clears bit 11 in the
+port's miscellaneous control register. The ingress limiter drops excess frames
+instead of requesting PAUSE. Removing the limit restores the original bit.
+This setting only affects the ingress limiter. Buffer congestion can still
+trigger IEEE 802.3x pause frames toward a node.
+
+A large mismatch between the node's link speed and its limit can stall or
 repeatedly interrupt that link. Sustained UDP traffic above the limit is
 particularly susceptible because UDP has no built-in congestion control.
 TCP usually adapts to the available throughput. The daemon leaves the node's
