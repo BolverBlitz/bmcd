@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn tpi_info_on_a_stock_board_is_br0s_address_and_mac() {
         let (ip, mac) = primary_info(&parse_snapshot(ADDR_STOCK, ROUTE_STOCK));
-        assert_eq!(ip.as_deref(), Some("192.168.77.30"));
+        assert_eq!(ip.as_deref(), Some("192.0.2.30"));
         assert_eq!(mac.as_deref(), Some("aa:bb:cc:00:00:10"));
     }
 

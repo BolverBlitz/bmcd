@@ -73,7 +73,7 @@ pub struct Tls {
     /// Set, it enables the one path by which a request can be authorised
     /// without a password or a session token: a proxy that holds a
     /// certificate from this CA, telling us which human it already
-    /// authenticated. That is the whole of SQU-136's daemon half, and the
+    /// authenticated. That is the whole of the daemon's half, and the
     /// reason the fleet interface can be exposed when a board cannot.
     #[serde(default)]
     pub client_ca: Option<PathBuf>,

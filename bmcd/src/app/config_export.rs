@@ -266,11 +266,11 @@ mod tests {
                 firmware: Some("v2.8.1".into()),
             },
             hostname: Some("hive-a-bmc".into()),
-            ntp_servers: Some(vec!["192.168.77.1".into()]),
+            ntp_servers: Some(vec!["192.0.2.1".into()]),
             firmware_sources: None,
             nodes: Some(vec![NodeSettings {
                 id: 1,
-                name: Some("hive-1".into()),
+                name: Some("worker-1".into()),
                 module_name: Some("RK1".into()),
                 uart_baud: None,
             }]),
@@ -313,10 +313,10 @@ mod tests {
         let json = serde_json::to_string(&original).expect("serialises");
         let parsed: ConfigExport = serde_json::from_str(&json).expect("parses");
         assert_eq!(parsed.hostname.as_deref(), Some("hive-a-bmc"));
-        assert_eq!(parsed.ntp_servers, Some(vec!["192.168.77.1".to_string()]));
+        assert_eq!(parsed.ntp_servers, Some(vec!["192.0.2.1".to_string()]));
         assert_eq!(
             parsed.nodes.expect("nodes")[0].name.as_deref(),
-            Some("hive-1")
+            Some("worker-1")
         );
     }
 

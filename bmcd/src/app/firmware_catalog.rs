@@ -166,7 +166,7 @@ fn relation_from(value: Option<&str>) -> Relation {
 
 /// How long one source may take before the others stop waiting for it.
 ///
-/// The slowest fan-out on record is bmc-2 on 2026-09-12, about 230 s for the
+/// The slowest fan-out on record is board B on 2026-09-12, about 230 s for the
 /// four sources (see [`REFRESH_CLAIM`]), so 360 s leaves that board room to
 /// work and still bounds a source that hangs. With [`SOURCE_GRACE`] it stays
 /// well inside [`REFRESH_CLAIM`], which remains the outer guard.
@@ -575,7 +575,7 @@ fn cache() -> &'static Mutex<Option<Cached>> {
 ///
 /// Not a guess at how long the work takes -- it is how long a LOST refresh is
 /// allowed to block every future one. The fan-out was 74-78 s when it was
-/// first measured; on 2026-09-12 bmc-1 took 75-100 s and bmc-2 took about
+/// first measured; on 2026-09-12 board A took 75-100 s and board B took about
 /// 230 s for the same four sources. Ten minutes is comfortably past the
 /// slowest real one and still short enough that a person who walks away and
 /// comes back finds a board that works.
@@ -589,8 +589,8 @@ const REFRESH_CLAIM: Duration = Duration::from_secs(600);
 /// its first poll never constructs the guard, and a blocking join that never
 /// returns never drops it. Either way the flag stayed set, `spawn_refresh`
 /// returned early for ever after, and the board could not check for firmware
-/// again until `bmcd` restarted. bmc-2 sat like that for three and a half
-/// hours on 2026-09-11 with no fan-out process running at all (SQU-201).
+/// again until `bmcd` restarted. Board B sat like that for three and a half
+/// hours on 2026-09-11 with no fan-out process running at all.
 ///
 /// A deadline cannot deadlock. The claim expires whether or not anything is
 /// there to release it.
@@ -1424,8 +1424,8 @@ mod tests {
     /// A task dropped before its first poll constructs no guard; a blocking
     /// join that never returns drops none. With a bool the claim was then held
     /// for the life of the process and the board could never check for
-    /// firmware again -- bmc-2 sat that way for three and a half hours on
-    /// 2026-09-11 with no fan-out process running at all (SQU-201).
+    /// firmware again -- one of our boards sat that way for three and a half
+    /// hours on 2026-09-11 with no fan-out process running at all.
     ///
     /// A deadline cannot be lost, so the next caller takes it.
     #[test]

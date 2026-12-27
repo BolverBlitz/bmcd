@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! What is on the microSD card, so the interface can offer it rather than
-//! asking an operator to type a path (SQU-198).
+//! asking an operator to type a path.
 //!
 //! `tpi flash --local` already reads an image off this card, and that is the
 //! only sane way to write a multi-gigabyte image to a compute module: the

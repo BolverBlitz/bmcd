@@ -379,8 +379,8 @@ mod tests {
 
     #[test]
     fn the_first_server_is_the_preferred_one() {
-        let rendered = render(&["192.168.77.1".into(), "pool.ntp.org".into()]);
-        assert!(rendered.contains("server 192.168.77.1 iburst prefer\n"));
+        let rendered = render(&["192.0.2.1".into(), "pool.ntp.org".into()]);
+        assert!(rendered.contains("server 192.0.2.1 iburst prefer\n"));
         assert!(rendered.contains("server pool.ntp.org iburst\n"));
         // Several preferred sources are equals to chrony, which is not what an
         // ordered list means.
@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn what_is_written_reads_back_the_same() {
         let servers = vec![
-            "192.168.77.1".to_string(),
+            "192.0.2.1".to_string(),
             "pool.ntp.org".to_string(),
             "2001:db8::1".to_string(),
         ];
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn ordinary_hosts_are_accepted() {
         for good in [
-            "192.168.77.1",
+            "192.0.2.1",
             "pool.ntp.org",
             "2001:db8::1",
             "time-a.example-host.net",

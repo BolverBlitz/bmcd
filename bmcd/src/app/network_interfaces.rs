@@ -266,9 +266,9 @@ pub mod tests {
        "addr_info":[{"family":"inet","local":"127.0.0.1","prefixlen":8,"scope":"host","label":"lo"}]},
       {"ifindex":2,"ifname":"node1","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"operstate":"UP","address":"aa:bb:cc:00:00:01","addr_info":[]},
       {"ifindex":6,"ifname":"br0","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"operstate":"UP","address":"aa:bb:cc:00:00:10",
-       "addr_info":[{"family":"inet","local":"192.168.77.30","prefixlen":24,"broadcast":"192.168.77.255","scope":"global","dynamic":true,"label":"br0","valid_life_time":86000}]}
+       "addr_info":[{"family":"inet","local":"192.0.2.30","prefixlen":24,"broadcast":"192.0.2.255","scope":"global","dynamic":true,"label":"br0","valid_life_time":86000}]}
     ]"#;
-    pub const ROUTE_STOCK: &str = r#"[{"dst":"default","gateway":"192.168.77.1","dev":"br0","protocol":"dhcp","metric":0,"flags":[]}]"#;
+    pub const ROUTE_STOCK: &str = r#"[{"dst":"default","gateway":"192.0.2.1","dev":"br0","protocol":"dhcp","metric":0,"flags":[]}]"#;
 
     /// The user's board: no `br0`; `br-wan` on ge0 holds the default route,
     /// `br-lan` on ge1 has its own network.
@@ -288,11 +288,11 @@ pub mod tests {
         let snapshot = parse_snapshot(ADDR_STOCK, ROUTE_STOCK);
         let primary = snapshot.primary().expect("an interface");
         assert_eq!(primary.name, "br0");
-        assert_eq!(primary.addresses, vec!["192.168.77.30/24"]);
+        assert_eq!(primary.addresses, vec!["192.0.2.30/24"]);
         assert_eq!(primary.mac, "aa:bb:cc:00:00:10");
         assert!(primary.default_route);
-        assert_eq!(snapshot.gateway, Some("192.168.77.1".parse().unwrap()));
-        assert_eq!(snapshot.primary_ipv4().as_deref(), Some("192.168.77.30"));
+        assert_eq!(snapshot.gateway, Some("192.0.2.1".parse().unwrap()));
+        assert_eq!(snapshot.primary_ipv4().as_deref(), Some("192.0.2.30"));
         // Loopback and the ports without an address are not listed.
         assert_eq!(snapshot.interfaces.len(), 1);
     }
@@ -351,14 +351,14 @@ pub mod tests {
              {"family":"inet","local":"10.9.9.9","prefixlen":24,"scope":"global","label":"br0:1"},
              {"family":"inet","local":"169.254.3.4","prefixlen":16,"scope":"link","label":"br0"},
              {"family":"inet","local":"172.16.0.7","prefixlen":24,"scope":"global","secondary":true,"label":"br0"},
-             {"family":"inet","local":"192.168.77.30","prefixlen":24,"scope":"global","label":"br0"}
+             {"family":"inet","local":"192.0.2.30","prefixlen":24,"scope":"global","label":"br0"}
            ]}
         ]"#;
         let snapshot = parse_snapshot(addr, ROUTE_STOCK);
         let primary = snapshot.primary().unwrap();
-        assert_eq!(primary.addresses[0], "192.168.77.30/24");
+        assert_eq!(primary.addresses[0], "192.0.2.30/24");
         assert_eq!(primary.addresses.len(), 3, "link-local is not listed");
-        assert_eq!(snapshot.primary_ipv4().as_deref(), Some("192.168.77.30"));
+        assert_eq!(snapshot.primary_ipv4().as_deref(), Some("192.0.2.30"));
     }
 
     /// A USB modem or a VPN holds the default route; the bridge the page
@@ -367,14 +367,14 @@ pub mod tests {
     fn br0_stays_primary_when_another_interface_holds_the_default_route() {
         let addr = r#"[
           {"ifindex":6,"ifname":"br0","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"address":"aa:bb:cc:00:00:10",
-           "addr_info":[{"family":"inet","local":"192.168.77.30","prefixlen":24,"scope":"global","label":"br0"}]},
+           "addr_info":[{"family":"inet","local":"192.0.2.30","prefixlen":24,"scope":"global","label":"br0"}]},
           {"ifindex":9,"ifname":"usb0","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"address":"aa:bb:cc:00:00:40",
            "addr_info":[{"family":"inet","local":"192.168.8.2","prefixlen":24,"scope":"global","label":"usb0"}]}
         ]"#;
         let route = r#"[{"dst":"default","gateway":"192.168.8.1","dev":"usb0","metric":10}]"#;
         let snapshot = parse_snapshot(addr, route);
         assert_eq!(snapshot.primary().unwrap().name, "br0");
-        assert_eq!(snapshot.primary_ipv4().as_deref(), Some("192.168.77.30"));
+        assert_eq!(snapshot.primary_ipv4().as_deref(), Some("192.0.2.30"));
         // The list still says who holds the default route, and the modem's
         // gateway is not br0's.
         assert_eq!(snapshot.interfaces[0].name, "usb0");
@@ -410,7 +410,7 @@ pub mod tests {
     #[test]
     fn a_down_interface_is_not_listed() {
         let addr = r#"[{"ifindex":6,"ifname":"br0","flags":["BROADCAST","MULTICAST"],"address":"aa:bb:cc:00:00:10",
-          "addr_info":[{"family":"inet","local":"192.168.77.30","prefixlen":24,"scope":"global","label":"br0"}]}]"#;
+          "addr_info":[{"family":"inet","local":"192.0.2.30","prefixlen":24,"scope":"global","label":"br0"}]}]"#;
         assert!(parse_snapshot(addr, ROUTE_STOCK).primary().is_none());
     }
 

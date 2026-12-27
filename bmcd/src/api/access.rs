@@ -23,7 +23,7 @@
 //! NOT THE LEGACY DISPATCHER, and that is the point. Every `opt=set` call is
 //! written to the audit log with its whole query string (`legacy::audit`), so
 //! a password routed through it would be recorded in clear in
-//! `/tmp/bmcd.<date>.log` and in remote syslog when SQU-108 lands. These
+//! `/tmp/bmcd.<date>.log` and in remote syslog once that lands. These
 //! handlers take a JSON body, log the ACTION and the actor and never the
 //! secret.
 //!
@@ -78,7 +78,7 @@ pub(crate) fn mount(cfg: &mut web::ServiceConfig, keys: AuthorizedKeys) {
 #[derive(Debug, Serialize)]
 struct AccessState {
     /// How THIS request was authenticated, so the page can say "you are here
-    /// as oleg@tsarev.id, vouched for by the gateway" rather than guessing.
+    /// as you@example.com, vouched for by the gateway" rather than guessing.
     actor: ActorView,
     /// The local account the password belongs to.
     local_account: String,
@@ -133,7 +133,7 @@ struct ClientCaView {
 #[derive(Debug, Deserialize)]
 struct PasswordChange {
     /// Whose password. Sent explicitly rather than taken from the actor: an
-    /// operator arriving through the gateway is `oleg@tsarev.id`, which is
+    /// operator arriving through the gateway is `you@example.com`, which is
     /// not a local account, and guessing `root` for them would be a guess.
     username: String,
     current_password: String,

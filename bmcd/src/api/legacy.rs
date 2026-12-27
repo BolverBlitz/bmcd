@@ -162,7 +162,7 @@ const OVERLAY_UPPER: &str = "/mnt/overlay/upper";
 /// A restore only writes what the archive holds, so the board it is restored
 /// onto keeps the keys it has; a backup is not a way to clone a board's
 /// identity onto another.
-fn is_backup_secret(rel: &Path) -> bool {
+pub(crate) fn is_backup_secret(rel: &Path) -> bool {
     let parts: Vec<String> = rel
         .components()
         .filter_map(|component| match component {
@@ -1666,7 +1666,7 @@ async fn handle_transfer_request(
     if let UpgradeCommand::OsUpgrade(lock) = &upgrade_command {
         // Refused here, before the image is sent, and before `force` cancels
         // a staged update that could then not be replaced.
-        check_staging_room(data_transfer.size()?).map_err(staging_refusal)?;
+        check_staging_room(data_transfer.staged_size()?).map_err(staging_refusal)?;
         unstage_for_force(lock, flag(&query, "force")?).await?;
     }
     let do_crc = !flag(&query, "skip_crc")?;
@@ -2867,7 +2867,7 @@ mod test {
                     },
                 ],
                 synchronised: Some(true),
-                source: Some("192.168.77.1".to_string()),
+                source: Some("192.0.2.1".to_string()),
                 stratum: Some(3),
                 offset_seconds: Some(-0.000003077),
                 measured_by: Some("chronyc tracking".to_string()),
@@ -2886,7 +2886,7 @@ mod test {
                 r#"{"response":[{"result":{"#,
                 r#""clock":{"measured_by":"chronyc tracking","offset_seconds":-3.077e-6,"#,
                 r#""rtc":[{"device":"rtc0","name":"sun6i-rtc"},{"device":"rtc1","name":"pcf8563"}],"#,
-                r#""source":"192.168.77.1","stratum":3,"synchronised":true},"#,
+                r#""source":"192.0.2.1","stratum":3,"synchronised":true},"#,
                 r#""load":{"fifteen_minutes":0.01,"five_minutes":0.03,"one_minute":0.08,"present":true},"#,
                 r#""memory":{"available_bytes":62914560,"free_bytes":20971520,"present":true,"self_resident_bytes":9437184,"self_threads":9,"total_bytes":121634816},"#,
                 r#""nand":{"available_bytes":634880,"available_eraseblocks":5,"bad_eraseblocks":0,"#,

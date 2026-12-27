@@ -357,7 +357,7 @@ redirect to HTTPS, and `/info` was registered on it **without** the
 authentication wrapper the HTTPS server gets — so `http://<board>/info` returned
 the API version, build time, IPv4 address, `br0` MAC, firmware version and
 `PRETTY_NAME` to anyone who could reach port 80, in the clear, and passively
-readable by anything on the segment. `e4e5eee` removed it (SQU-125).
+readable by anything on the segment. `e4e5eee` removed it.
 
 It was a removal rather than a move because there was nowhere to move it to:
 `info_handler` was registered only through `info_config`, and `info_config` only
